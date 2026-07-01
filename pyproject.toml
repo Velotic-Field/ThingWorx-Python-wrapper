@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "thingworx-python"
+version = "1.0.0"
+description = "Complete Python wrapper for the ThingWorx C SDK (twCSdk.dll / libtwCSdk.so)"
+readme = "README.md"
+requires-python = ">=3.7"
+license = { text = "Proprietary" }
+authors = [
+    { name = "Tobias Wobben" },
+]
+keywords = ["thingworx", "ptc", "iiot", "edge", "ctypes", "twCSdk"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.7",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+# The wrapper itself uses ONLY the Python standard library (ctypes).
+# The native ThingWorx C SDK (twCSdk.dll / libtwCSdk.so) is loaded at runtime
+# and is NOT installed by pip — see README "Native library" section.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "build", "wheel"]
+ml  = ["numpy", "pandas", "pypmml", "sklearn-pmml-model"]
+opc = ["asyncua", "pyyaml"]
+
+[project.urls]
+Homepage = "https://github.com/tobiaswobben/thingworx-python"
+Source   = "https://github.com/tobiaswobben/thingworx-python"
+Issues   = "https://github.com/tobiaswobben/thingworx-python/issues"
+
+[tool.setuptools.packages.find]
+include = ["thingworx*"]
+exclude = ["tests*", "examples*", "ML*"]
+
+[tool.setuptools.package-data]
+"thingworx" = ["py.typed"]
+# Native libs are NOT shipped in the wheel by default; users provide their own.
+# To bundle a DLL for a specific platform build, add the file under
+# thingworx/_bindings/ and uncomment the line below.
+# "thingworx._bindings" = ["twCSdk.dll", "libtwCSdk.so", "libtwCSdk.dylib"]
