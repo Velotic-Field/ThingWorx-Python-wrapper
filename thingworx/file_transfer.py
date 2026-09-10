@@ -71,7 +71,16 @@ class FileTransferManager:
             target_file: Target filename.
             timeout: Transfer timeout in milliseconds.
             async_transfer: If True, transfer runs asynchronously.
+
+        Returns:
+            The transfer id (str) assigned by the SDK.
+
+        Note:
+            ``tid`` is a caller-supplied OUTPUT buffer (char*), not optional --
+            the SDK's pre-flight rejects NULL with "Missing parameters" /
+            TW_INVALID_PARAM (101). We pass a 256-byte buffer and read it back.
         """
+        tid_buf = ctypes.create_string_buffer(256)
         rc = self._lib.twFileManager_SendFile(
             _ensure_bytes(source_repo),
             _ensure_bytes(source_path),
@@ -81,9 +90,10 @@ class FileTransferManager:
             _ensure_bytes(target_file),
             timeout,
             1 if async_transfer else 0,
-            None,  # tid output
+            tid_buf,  # OUT: transfer id (must not be NULL)
         )
         check_result(rc, "SendFile")
+        return _decode(tid_buf.value)
 
     def get_file(self, source_repo, source_path, source_file,
                  target_repo, target_path, target_file,
@@ -92,7 +102,15 @@ class FileTransferManager:
         Download a file from the platform.
 
         Args are the same as send_file but in reverse direction.
+
+        Returns:
+            The transfer id (str) assigned by the SDK.
+
+        Note:
+            ``tid`` is a caller-supplied OUTPUT buffer (char*) and must not be
+            NULL (see send_file).
         """
+        tid_buf = ctypes.create_string_buffer(256)
         rc = self._lib.twFileManager_GetFile(
             _ensure_bytes(source_repo),
             _ensure_bytes(source_path),
@@ -102,9 +120,10 @@ class FileTransferManager:
             _ensure_bytes(target_file),
             timeout,
             1 if async_transfer else 0,
-            None,
+            tid_buf,  # OUT: transfer id (must not be NULL)
         )
         check_result(rc, "GetFile")
+        return _decode(tid_buf.value)
 
     def on_file_received(self, filter_pattern=None, once_only=False):
         """
@@ -121,17 +140,24 @@ class FileTransferManager:
             @file_cb_type
             def _wrapper(file_rcvd, fti, userdata):
                 try:
-                    is_rcvd = bool(file_rcvd)
+                    is_rcvd = bool(ord(file_rcvd)) if file_rcvd else False
                     info = {}
                     if fti:
+                        c = fti.contents
+                        # isComplete is a c_char -> a 1-byte bytes; bool(b'\x00')
+                        # is truthy, so compare the byte value explicitly.
+                        is_complete = c.isComplete not in (b"\x00", 0, None)
                         info = {
-                            "entity_name": _decode(fti.contents.entityName),
-                            "source_path": _decode(fti.contents.sourcePath),
-                            "source_file": _decode(fti.contents.sourceFile),
-                            "target_path": _decode(fti.contents.targetPath),
-                            "target_file": _decode(fti.contents.targetFile),
-                            "is_complete": bool(fti.contents.isComplete),
-                            "size": fti.contents.size,
+                            "source_repo": _decode(c.sourceRepository),
+                            "source_path": _decode(c.sourcePath),
+                            "source_file": _decode(c.sourceFile),
+                            "target_repo": _decode(c.targetRepository),
+                            "target_path": _decode(c.targetPath),
+                            "target_file": _decode(c.targetFile),
+                            "state": _decode(c.state),
+                            "transfer_id": _decode(c.transferId),
+                            "is_complete": is_complete,
+                            "size": c.size,
                         }
                     func(is_rcvd, info)
                 except Exception:

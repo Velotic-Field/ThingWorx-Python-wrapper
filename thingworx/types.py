@@ -35,6 +35,40 @@ def _decode(b):
     return b
 
 
+def infer_base_type(value):
+    """
+    Pick the BaseType that best represents a Python value.
+
+    Used when building an InfoTable from plain data with no DataShape to hand
+    (see :meth:`InfoTable.from_dict`). The mapping deliberately mirrors
+    :meth:`Primitive.from_value`, so a column typed here and a primitive built
+    there always agree — note ``bool`` must be tested before ``int``, since
+    Python's bool is a subclass of int.
+
+    Anything unrecognised falls back to STRING, matching from_value's own
+    ``str(value)`` fallback.
+    """
+    if isinstance(value, bool):
+        return BaseType.BOOLEAN
+    if isinstance(value, int):
+        if -2147483648 <= value <= 2147483647:
+            return BaseType.INTEGER
+        return BaseType.LONG
+    if isinstance(value, float):
+        return BaseType.NUMBER
+    if isinstance(value, str):
+        return BaseType.STRING
+    if isinstance(value, datetime):
+        return BaseType.DATETIME
+    if isinstance(value, InfoTable):
+        return BaseType.INFOTABLE
+    if isinstance(value, (bytes, bytearray)):
+        return BaseType.BLOB
+    if isinstance(value, (tuple, Location)) and len(value) >= 2:
+        return BaseType.LOCATION
+    return BaseType.STRING
+
+
 def _datetime_to_msec(dt):
     """Convert Python datetime / epoch ms / ISO 8601 string to milliseconds since epoch (uint64)."""
     if isinstance(dt, bool):
@@ -463,48 +497,88 @@ class InfoTable:
             return 0
         return self._ptr.contents.rows.contents.count
 
+    @property
+    def fields(self):
+        """
+        The DataShape's columns, in order, as [(name, BaseType), ...].
+
+        This is what makes a *received* InfoTable self-describing: the typed
+        getters all require a field name, so without this you can only read a
+        result whose columns you already knew. Returns [] when there is no
+        pointer or no DataShape.
+        """
+        from thingworx._bindings import lib
+        from thingworx._bindings.types import twDataShapeEntry
+
+        if not self._ptr or not self._ptr.contents.ds:
+            return []
+
+        ds = self._ptr.contents.ds
+        out = []
+        entry_node = lib.twList_Next(ds.contents.entries, None)
+        while entry_node:
+            dse = ctypes.cast(entry_node.contents.value, ctypes.POINTER(twDataShapeEntry))
+            out.append((_decode(dse.contents.name), BaseType(dse.contents.type)))
+            entry_node = lib.twList_Next(ds.contents.entries, entry_node)
+        return out
+
+    @property
+    def field_names(self):
+        """The DataShape's column names, in order."""
+        return [name for name, _ in self.fields]
+
+    def to_dict(self, row=0):
+        """Return one row as a {field_name: python_value} dict."""
+        return {name: self.get(name, row) for name, _ in self.fields}
+
+    def to_dicts(self):
+        """
+        Return every row as a list of {field_name: python_value} dicts.
+
+        The generic counterpart to add_row(dict): together they let an
+        InfoTable round-trip through plain Python data without the caller
+        knowing the schema in advance.
+        """
+        return [self.to_dict(i) for i in range(self.row_count)]
+
+    def __iter__(self):
+        """Iterate rows as dicts."""
+        for i in range(self.row_count):
+            yield self.to_dict(i)
+
+    # NOTE: deliberately no __len__ — adding one would make an empty InfoTable
+    # falsy, silently changing the meaning of existing `if infotable:` checks.
+    # Use row_count.
+
     def add_row(self, values):
         """
         Add a row of values to the InfoTable.
 
         Args:
-            values: dict mapping field names to Python values, or a list of
-                    Primitive objects in column order.
+            values: dict mapping field names to Python values. Missing keys are
+                    filled with the type's zero value.
         """
         from thingworx._bindings import lib
-        from thingworx._bindings.types import twInfoTableRow_p
 
-        if isinstance(values, dict):
-            # Build row from dict -- get column order from DataShape
-            row = None
-            ds = self._ptr.contents.ds
-            if not ds:
-                raise ThingWorxError(0, "InfoTable has no DataShape")
-
-            entry_node = lib.twList_Next(ds.contents.entries, None)
-            first = True
-            while entry_node:
-                from thingworx._bindings.types import twDataShapeEntry
-                dse = ctypes.cast(entry_node.contents.value, ctypes.POINTER(twDataShapeEntry))
-                field_name = _decode(dse.contents.name)
-                field_type = BaseType(dse.contents.type)
-
-                val = values.get(field_name)
-                prim = Primitive.from_value(val, field_type)
-
-                if first:
-                    row = lib.twInfoTableRow_Create(prim.release())
-                    first = False
-                else:
-                    lib.twInfoTableRow_AddEntry(row, prim.release())
-
-                entry_node = lib.twList_Next(ds.contents.entries, entry_node)
-
-            if row:
-                rc = lib.twInfoTable_AddRow(self._ptr, row)
-                check_result(rc, "Failed to add row to InfoTable")
-        else:
+        if not isinstance(values, dict):
             raise TypeError("add_row expects a dict of {field_name: value}")
+
+        fields = self.fields
+        if not fields:
+            raise ThingWorxError(0, "InfoTable has no DataShape")
+
+        # Column order comes from the DataShape, not from the dict.
+        row = None
+        for index, (field_name, field_type) in enumerate(fields):
+            prim = Primitive.from_value(values.get(field_name), field_type)
+            if index == 0:
+                row = lib.twInfoTableRow_Create(prim.release())
+            else:
+                lib.twInfoTableRow_AddEntry(row, prim.release())
+
+        if row:
+            rc = lib.twInfoTable_AddRow(self._ptr, row)
+            check_result(rc, "Failed to add row to InfoTable")
 
     # ========================================================================
     # Typed getters
@@ -624,6 +698,77 @@ class InfoTable:
         if not p:
             raise ThingWorxError(0, "Failed to create InfoTable from datetime")
         return cls(p, owns=True)
+
+    @classmethod
+    def from_dict(cls, values, datashape=None, skip_none=True):
+        """
+        Create a single-row InfoTable from a dict.
+
+        This is the shape service parameters take: one row, one column per
+        argument. Without an explicit ``datashape`` each column's BaseType is
+        inferred from the Python value (see :func:`infer_base_type`), which
+        covers ordinary service arguments; pass a DataShape when the platform
+        expects a type inference can't reach (e.g. LONG vs INTEGER, or a
+        DATETIME supplied as a string).
+
+        Args:
+            values: dict of {field_name: python_value}.
+            datashape: optional DataShape fixing column names, order and types.
+            skip_none: when True (default) and no DataShape is given, keys whose
+                value is None are omitted entirely rather than sent as empty.
+                This is what makes optional service parameters work: an omitted
+                argument lets ThingWorx apply its own default, whereas an empty
+                one overrides it.
+
+        Returns:
+            InfoTable with exactly one row (or zero rows if nothing remained).
+        """
+        if not isinstance(values, dict):
+            raise TypeError("from_dict expects a dict of {field_name: value}")
+
+        if datashape is None:
+            items = [
+                (k, v) for k, v in values.items() if not (skip_none and v is None)
+            ]
+            if not items:
+                # No columns means no DataShape is possible; an empty InfoTable
+                # is the faithful representation of "no arguments".
+                return cls()
+            datashape = DataShape()
+            for key, value in items:
+                datashape.add_entry(key, infer_base_type(value))
+
+        table = cls(datashape)
+        table.add_row(values)
+        return table
+
+    @classmethod
+    def from_rows(cls, rows, datashape=None, skip_none=True):
+        """
+        Create a multi-row InfoTable from a list of dicts.
+
+        The inverse of :meth:`to_dicts`. Without a DataShape, columns are taken
+        from the first row (all rows must therefore share a schema); with one,
+        every row is coerced to it.
+        """
+        rows = list(rows)
+        if not rows:
+            return cls(datashape) if datashape is not None else cls()
+
+        if datashape is None:
+            first = {
+                k: v for k, v in rows[0].items() if not (skip_none and v is None)
+            }
+            if not first:
+                return cls()
+            datashape = DataShape()
+            for key, value in first.items():
+                datashape.add_entry(key, infer_base_type(value))
+
+        table = cls(datashape)
+        for row in rows:
+            table.add_row(row)
+        return table
 
     @classmethod
     def from_primitive(cls, name, primitive):

@@ -27,9 +27,18 @@ from thingworx import (
 # Configuration -- update these for your environment
 # ============================================================================
 PLATFORM_HOST = "localhost"
-PLATFORM_PORT = 8080           # 8016 = HTTP/WS (non-secure), 443 = HTTPS/WSS
-APP_KEY = "8ffbdbbf-2611-4c09-a064-6d553fdc734d"
+PLATFORM_PORT = 443           # 8016 = HTTP/WS (non-secure), 443 = HTTPS/WSS
+APP_KEY = "*****"
 THING_NAME = "PyDemo"
+
+# TLS anchor (only relevant when PLATFORM_PORT is a TLS port). REQUIRED if the
+# platform's certificate is self-signed or issued by an internal CA: the C SDK
+# turns on SSL_VERIFY_PEER during the handshake and loads no trust anchors (it
+# ignores the OS trust store), so self_signed_ok alone cannot make it verify.
+# Export the cert with:
+#   openssl s_client -connect <host>:443 -showcerts </dev/null \
+#     | openssl x509 -out platform_ca.pem
+CA_CERT = None                 # e.g. "platform_ca.pem"
 
 # Simulated sensor value
 current_temperature = 72.0
@@ -50,8 +59,10 @@ def main():
         app_key=APP_KEY,
         gateway_name="PythonGateway",
         encryption=use_encryption,
-        self_signed_ok=not use_encryption,
-        offline_msg_store_dir="C:\\Dev\\twx_offline",   # where to store buffered msgs
+        # self_signed_ok only matters when TLS is on (it was inverted here).
+        self_signed_ok=use_encryption,
+        ca_cert=CA_CERT,                                # trust anchor; see CA_CERT above
+        offline_msg_store_dir="<OFFLINE-STORE-DIR>",   # where to store buffered msgs
         offline_msg_queue_size=1048576,
     ) as client:
 

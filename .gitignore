@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# Secrets / local env
+.env
+
+# Environment-specific TLS material (per-deployment; see README
+# "certificate verify failed"). Platform certs are host-specific.
+certs/
+*.pem
+
+# Runtime artifacts
+logs/
+*.log
+
+# Scratch: extracted vendor SDK sources, ad-hoc probe scripts
+csdk_extract/
+csdktwx.zip
+
+# Agent-local settings (contains an app key; never commit)
+.claude/settings.local.json
+
+# Subagent-driven-development scratch (ledger, briefs, review packages)
+.superpowers/
+
+# Cygwin/MSYS crash dumps from the bundled git bash
+*.stackdump

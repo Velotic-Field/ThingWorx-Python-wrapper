@@ -47,7 +47,9 @@ class ThingWorxClient:
                  gateway_name=None, gateway_type=None,
                  message_chunk_size=8192, frame_size=8192, auto_reconnect=True,
                  encryption=True, cert_validation=True, self_signed_ok=False,
-                 offline_msg_store_dir=None, offline_msg_queue_size=None):
+                 ca_cert=None,
+                 offline_msg_store_dir=None, offline_msg_queue_size=None,
+                 tasker_interval=0.005):
         """
         Initialize the ThingWorx API singleton.
 
@@ -65,6 +67,12 @@ class ThingWorxClient:
                         Set to False for non-secure connections (e.g. port 8016).
             cert_validation: Enable certificate validation (default True).
             self_signed_ok: Accept self-signed certificates (default False).
+            ca_cert: Path to a PEM certificate to trust as the anchor. Required
+                        for a server whose certificate is not signed by a public
+                        CA -- self_signed_ok alone does NOT make such a server
+                        verify, and there is no ambient trust store to fall back
+                        on (SSL_CERT_FILE and the Windows Trusted Root store are
+                        both ignored by this SDK's OpenSSL).
             offline_msg_store_dir: Directory for offline message storage.
                         Requires SDK compiled with ENABLE_OFFLINE_MSG_STORE_RAM
                         or ENABLE_OFFLINE_MSG_STORE_FILE.
@@ -82,6 +90,11 @@ class ThingWorxClient:
         self._app_key = app_key
         self._tasker_thread = None
         self._tasker_running = False
+        # How often to pump twApi_TaskerFunction. The SDK reads the socket and
+        # dispatches INCOMING requests (service invokes, GetMetadata) from this
+        # loop, so it must run frequently -- the vendor examples use ~5ms. Too
+        # slow (e.g. 500ms) and ThingWorx times out GetMetadata / service calls.
+        self._tasker_interval = tasker_interval
         self._connected = False
         self._callbacks = {}
 
@@ -97,6 +110,7 @@ class ThingWorxClient:
                 offline_msg_queue_size=offline_msg_queue_size,
                 offline_msg_store_dir=offline_msg_store_dir,
             )
+
 
         # Initialize the API singleton. Delete any leftover singleton first.
         try:
@@ -122,6 +136,8 @@ class ThingWorxClient:
             self._lib.twApi_DisableCertValidation()
         if self_signed_ok:
             self._lib.twApi_SetSelfSignedOk()
+        if ca_cert:
+            self.load_ca_cert(ca_cert)
 
         # Set offline store dir via API (also works after Initialize)
         if offline_msg_store_dir is not None:
@@ -296,14 +312,26 @@ class ThingWorxClient:
         self._tasker_thread = None
 
     def _tasker_loop(self):
-        """Background loop that calls twApi_TaskerFunction periodically."""
+        """Background loop that drives the SDK's two 5ms tasks (single-threaded
+        model, since this DLL is built without ENABLE_TASKER):
+
+          * twApi_TaskerFunction        -- pings, subscribed-property pushes, cleanup
+          * twMessageHandler_msgHandlerTask(now, NULL) -- dispatches INCOMING
+            platform requests (service invokes, GetMetadata / remote-metadata
+            browse). Without this the request queue is never drained and the edge
+            appears unresponsive to services/browse while still pushing properties.
+        """
         while self._tasker_running:
             try:
                 now = self._lib.twGetSystemTime(1)  # UTC
                 self._lib.twApi_TaskerFunction(now, None)
+                try:
+                    self._lib.twMessageHandler_msgHandlerTask(now, None)
+                except AttributeError:
+                    pass  # symbol not exported in this SDK build
             except Exception:
                 pass  # Don't crash the tasker thread
-            time.sleep(0.5)  # 500ms interval (SDK default)
+            time.sleep(self._tasker_interval)
 
     # ========================================================================
     # Configuration
@@ -336,6 +364,17 @@ class ThingWorxClient:
     def disable_cert_validation(self):
         """Disable all certificate validation (NOT recommended for production)."""
         self._lib.twApi_DisableCertValidation()
+
+    def load_ca_cert(self, path, filetype=1):
+        """Trust the PEM certificate at `path` as a verification anchor.
+
+        `filetype` is OpenSSL's SSL_FILETYPE: 1 = PEM (default), 2 = ASN1/DER.
+
+        This is what makes a private or self-signed server verify. Call it
+        BEFORE connect(); the TLS context is built during the connect, so a
+        later call has no effect on a connection already attempted.
+        """
+        self._lib.twApi_LoadCACert(str(path).encode("utf-8"), int(filetype))
 
     def disable_encryption(self):
         """Disable TLS encryption entirely (NOT recommended for production)."""

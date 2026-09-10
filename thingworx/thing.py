@@ -403,22 +403,36 @@ class Thing:
 
         Args:
             name: Service name.
-            params: InfoTable of input parameters, or dict (auto-converted), or None.
+            params: InfoTable of input parameters, a dict (converted via
+                    InfoTable.from_dict, with column types inferred from the
+                    values), or None for a service taking no arguments. Pass an
+                    InfoTable built against an explicit DataShape when the
+                    platform expects a type inference can't reach.
             timeout: Timeout in milliseconds.
             force_connect: Force connection if not connected.
 
         Returns:
             InfoTable with the service result, or None.
+
+        Raises:
+            TypeError: if params is neither an InfoTable, a dict, nor None.
         """
         from thingworx._bindings.types import twInfoTable_p
 
         params_ptr = None
+        # Bound until after the call: dropping the last reference to the
+        # converted table would free the pointer handed to the C API.
+        params_table = None
         if isinstance(params, InfoTable):
             params_ptr = params.ptr
         elif isinstance(params, dict):
-            # Simple dict -> create InfoTable with single row
-            # This requires knowing the input DataShape; for now pass as-is
-            params_ptr = None
+            params_table = InfoTable.from_dict(params)
+            params_ptr = params_table.ptr
+        elif params is not None:
+            raise TypeError(
+                "invoke_service params must be an InfoTable, dict or None, "
+                f"got {type(params).__name__}"
+            )
 
         result_ptr = twInfoTable_p()
 

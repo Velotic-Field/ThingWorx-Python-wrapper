@@ -159,7 +159,7 @@ the same program with the *why* of each part.
 ```python
 PLATFORM_HOST = "localhost"
 PLATFORM_PORT = 8016           # 8016 = HTTP/WS (non-secure), 443 = HTTPS/WSS
-APP_KEY       = "8ffbdbbf-2611-4c09-a064-6d553fdc734d"
+APP_KEY       = "*****"
 THING_NAME    = "PyDemo"
 ```
 
@@ -180,7 +180,7 @@ with ThingWorxClient(
     gateway_name="PythonGateway",
     encryption=use_encryption,
     self_signed_ok=not use_encryption,   # accept self-signed on dev servers
-    offline_msg_store_dir="C:\\Dev\\twx_offline",
+    offline_msg_store_dir="<OFFLINE-STORE-DIR>",
     offline_msg_queue_size=1048576,
 ) as client:
     client.set_log_level(LogLevel.WARN)
@@ -294,7 +294,7 @@ Declare the dependency in the downstream `pyproject.toml`:
 ```toml
 [project]
 dependencies = [
-    "thingworx-python @ file:///C:/Dev/Python/thingworx-python",
+    "thingworx-python @ file:///path/to/thingworx-python",
     # or, once a wheel is published to your index:
     # "thingworx-python==1.0.0",
 ]

@@ -35,14 +35,14 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "build", "wheel"]
+dev = ["pytest>=7", "build", "wheel", "ruamel.yaml>=0.18", "PyYAML>=6"]
 ml  = ["numpy", "pandas", "pypmml", "sklearn-pmml-model"]
 opc = ["asyncua", "pyyaml"]
 
 [project.urls]
-Homepage = "https://github.com/tobiaswobben/thingworx-python"
-Source   = "https://github.com/tobiaswobben/thingworx-python"
-Issues   = "https://github.com/tobiaswobben/thingworx-python/issues"
+Homepage = "https://github.com/thingworx-field-work/ThingWorx-Python-wrapper"
+Source   = "https://github.com/thingworx-field-work/ThingWorx-Python-wrapper"
+Issues   = "https://github.com/thingworx-field-work/ThingWorx-Python-wrapper/issues"
 
 [tool.setuptools.packages.find]
 include = ["thingworx*"]
